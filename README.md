@@ -42,8 +42,10 @@ From the test run on the demo data (52 comments, 5 ads, fictional skincare brand
 
 ![Comment manager workflow](workflow-comment-manager.png)
 ![Daily report workflow](workflow-daily-report.png)
-![Alert email](alert-email.png)
-![Daily report email](report-email.png)
+![Alert email](alertemail.png)
+![Daily report email](reportemail1.png)
+![Daily report email](reportemail2.png)
+![Daily report email](reportemail3.png)
 
 ## Design decisions
 
@@ -56,8 +58,8 @@ From the test run on the demo data (52 comments, 5 ads, fictional skincare brand
 ## Files
 
 ```
-workflows/ad-comment-manager.json        # workflow 1
-workflows/ad-comment-daily-report.json   # workflow 2
+ad-comment-manager.json                  # workflow 1
+ad-comment-daily-report.json             # workflow 2
 ad-comments.json                         # demo data in Meta Graph API format
 faq.md                                   # brand facts the AI is allowed to use
 ```
