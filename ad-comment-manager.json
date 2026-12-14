@@ -1,0 +1,661 @@
+{
+  "name": "Ad Comment Manager",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ],
+      "id": "97962096-6911-4e42-90a6-17d9263eac34",
+      "name": "Every 15 Minutes"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "664aac00-2203-4655-850f-8b9922fa7831",
+              "name": "client_name",
+              "value": "Lumi Skin",
+              "type": "string"
+            },
+            {
+              "id": "b1323e5c-62df-4451-814b-2664ccc6a02c",
+              "name": "comments_url",
+              "value": "https://raw.githubusercontent.com/vigani97/n8n-ai-ad-comment-manager/main/ad-comments.json",
+              "type": "string"
+            },
+            {
+              "id": "3d20328c-099c-470b-8fb2-14e3e2a4d170",
+              "name": "faq_url",
+              "value": "https://raw.githubusercontent.com/vigani97/n8n-ai-ad-comment-manager/main/faq.md",
+              "type": "string"
+            },
+            {
+              "id": "9e1e7107-949d-400a-a4b0-9c65ebf37958",
+              "name": "alert_email",
+              "value": "you@example.com",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        224,
+        0
+      ],
+      "id": "612c8d4d-064a-4aec-9e15-dd53b5edcc57",
+      "name": "Config"
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.faq_url }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        448,
+        0
+      ],
+      "id": "fa9c4779-e980-402f-a7cf-ce15816aa2c1",
+      "name": "Fetch FAQ"
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Config').first().json.comments_url }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        672,
+        0
+      ],
+      "id": "6a75b8c3-7b08-4d6f-81d5-862681642b24",
+      "name": "Fetch Comments"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turn the Meta response (ads with nested comments) into one item per comment\nconst body = $input.first().json;\nconst parsed = typeof body.data === 'string' ? JSON.parse(body.data) : body;\n\nconst items = [];\nfor (const ad of parsed.data) {\n  for (const c of ad.comments?.data || []) {\n    if (c.is_hidden) continue; // already hidden, nothing to do\n    items.push({\n      json: {\n        comment_id: c.id,\n        ad_id: ad.id,\n        ad_name: ad.name,\n        campaign: ad.campaign?.name || '',\n        author: c.from?.name || 'Unknown',\n        message: c.message,\n        created_time: c.created_time,\n        likes: c.like_count || 0,\n        permalink: c.permalink_url,\n      },\n    });\n  }\n}\nreturn items;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        0
+      ],
+      "id": "b8edc0a1-2c33-486c-8fc7-88941fa40034",
+      "name": "Split Comments"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You moderate Facebook and Instagram ad comments for {{ $('Config').first().json.client_name }}, a skincare brand.\n\nAd: {{ $json.ad_name }}\nComment by {{ $json.author }}: \"{{ $json.message }}\"\n\nBrand facts (use only these when you suggest a reply):\n{{ $('Fetch FAQ').first().json.data }}\n\nNever promise results or make medical claims. If the facts don't answer the question, say we'll reply by message.\n\nClassify the comment:\n- question: asks something before buying (price, shipping, ingredients, how to use)\n- hesitant: interested but has a doubt or objection (too expensive, not sure it works for them)\n- negative: complaint, bad experience, accusation (scam, fake), anger\n- positive: praise, happy customer, just ordered\n- confused: does not understand the ad or what is being sold\n- spam: bots, unrelated links, scams, selling something else\n- other: tagging friends, neutral remarks\n\nReply only with JSON:\ncategory (one of the categories above),\nsentiment (\"positive\", \"neutral\" or \"negative\"),\nsummary (max 12 words, for the social media manager),\nobjection (one of: \"price\", \"shipping\", \"trust\", \"skin type\", \"results\", \"ingredients\", \"delivery problem\", \"refund\", \"other\", or \"\" if there is none),\nsuggested_reply (a short, friendly reply in the brand's voice, max 40 words, using only the brand facts; for complaints apologise and invite them to send us a private message; for spam write \"\").",
+        "hasOutputParser": true,
+        "needsFallback": true,
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        1568,
+        0
+      ],
+      "id": "353579f8-1b9e-4568-ab6f-c32bc0070904",
+      "name": "AI: Classify Comment",
+      "retryOnFail": true,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "model": "openai/gpt-oss-120b",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        1504,
+        208
+      ],
+      "id": "13360788-e02b-4d40-90e2-244331699d90",
+      "name": "Groq: Comment model",
+      "credentials": {
+        "groqApi": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsonSchemaExample": "{\"category\":\"question\",\"sentiment\":\"neutral\",\"summary\":\"Asks if shipping to Austria is possible\",\"objection\":\"\",\"suggested_reply\":\"Yes, we ship to Austria! Delivery takes 5-8 business days, and shipping is free over $50.\"}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        1712,
+        208
+      ],
+      "id": "c6f810dc-f157-40b5-bfb3-a081c4f97bbd",
+      "name": "Output Format: Comment"
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_DATA_TABLE_ID",
+          "mode": "list",
+          "cachedResultName": "Ad Comments"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "comment_id",
+              "displayName": "comment_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "ad_id",
+              "displayName": "ad_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "ad_name",
+              "displayName": "ad_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "campaign",
+              "displayName": "campaign",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "author",
+              "displayName": "author",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "message",
+              "displayName": "message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "created_time",
+              "displayName": "created_time",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "permalink",
+              "displayName": "permalink",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "sentiment",
+              "displayName": "sentiment",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "summary",
+              "displayName": "summary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "objection",
+              "displayName": "objection",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "suggested_reply",
+              "displayName": "suggested_reply",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "likes",
+              "displayName": "likes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2144,
+        0
+      ],
+      "id": "f9866017-0b1d-46e3-85bc-1b0df16ca19b",
+      "name": "Save Comment"
+    },
+    {
+      "parameters": {
+        "operation": "rowNotExists",
+        "dataTableId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_DATA_TABLE_ID",
+          "mode": "list",
+          "cachedResultName": "Ad Comments"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "comment_id",
+              "keyValue": "={{ $json.comment_id }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1120,
+        0
+      ],
+      "id": "078356ac-3d51-4863-8f4c-2219a964c7a8",
+      "name": "If row does not exist"
+    },
+    {
+      "parameters": {
+        "model": "openai/gpt-oss-20b",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        1600,
+        320
+      ],
+      "id": "db831d82-26b9-4f05-a92c-87047c041ad2",
+      "name": "Groq: Fallback Model",
+      "credentials": {
+        "groqApi": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1344,
+        0
+      ],
+      "id": "a4ab8bda-1f45-4bc3-ba75-643e4b7d9afb",
+      "name": "One By One"
+    },
+    {
+      "parameters": {
+        "amount": 15
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.2,
+      "position": [
+        2144,
+        400
+      ],
+      "id": "1fab2f71-afba-41bf-b005-d7cbbc8f700b",
+      "name": "Wait 15s"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build ONE alert email with every comment that needs a reply\nconst urgent = ['question', 'hesitant', 'negative'];\nconst rows = $input.all().map((i) => i.json).filter((c) => urgent.includes(c.category));\n\nif (rows.length === 0) return []; // nothing urgent, no email\n\nconst label = { question: '🛒 Question', hesitant: '🤔 Hesitant', negative: '😠 Negative' };\nconst color = { question: '#0969da', hesitant: '#9a6700', negative: '#cf222e' };\nconst order = { negative: 0, question: 1, hesitant: 2 };\nrows.sort((a, b) => order[a.category] - order[b.category]);\n\nconst esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n\nconst cards = rows.map((c) => `\n  <div style=\"margin:0 0 16px;padding:12px 14px;border-left:4px solid ${color[c.category]};background:#f9fafb\">\n    <div style=\"font-size:12px;color:${color[c.category]};font-weight:bold\">${label[c.category]} · ${esc(c.ad_name)}</div>\n    <p style=\"margin:6px 0\"><b>${esc(c.author)}:</b> \"${esc(c.message)}\"</p>\n    <p style=\"margin:6px 0;color:#6b7280;font-size:13px\">${esc(c.summary)}</p>\n    ${c.suggested_reply ? `<p style=\"margin:8px 0;padding:8px 10px;background:#fff;border:1px solid #e5e7eb;font-size:13px\"><b>Suggested reply:</b> ${esc(c.suggested_reply)}</p>` : ''}\n    <a href=\"${c.permalink}\" style=\"display:inline-block;margin-top:4px;padding:7px 12px;background:#111827;color:#fff;text-decoration:none;border-radius:4px;font-size:13px\">Reply on Facebook →</a>\n  </div>`).join('');\n\nconst counts = urgent.map((k) => `${rows.filter((c) => c.category === k).length} ${k}`).join(' · ');\nconst client = $('Config').first().json.client_name;\n\nconst html = `<div style=\"font-family:Arial,sans-serif;max-width:640px;color:#111827\">\n  <h2 style=\"margin:0 0 4px\">${rows.length} ad comment${rows.length > 1 ? 's' : ''} need${rows.length > 1 ? '' : 's'} a reply</h2>\n  <p style=\"margin:0 0 18px;color:#6b7280\">${client} · ${counts}</p>\n  ${cards}\n  <p style=\"color:#9ca3af;font-size:12px\">Replies are suggestions written by AI from the brand FAQ. Check before posting.</p>\n</div>`;\n\nreturn [{ json: { subject: `💬 ${rows.length} ad comments need a reply (${client})`, html } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1488,
+        -192
+      ],
+      "id": "5480ea3b-7518-4cc7-89c5-cbe407c4b81b",
+      "name": "Build Alert"
+    },
+    {
+      "parameters": {
+        "fromEmail": "you@example.com",
+        "toEmail": "={{ $('Config').first().json.alert_email }}",
+        "subject": "={{ $json.subject }}",
+        "html": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1712,
+        -192
+      ],
+      "id": "81234408-0e53-4c32-9e4b-15487d6fe40f",
+      "name": "Email: Comment Alert",
+      "credentials": {
+        "smtp": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "SMTP account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ ...$('Split Comments').item.json, ...$json.output }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1920,
+        0
+      ],
+      "id": "b5eec321-1518-43ed-a0e4-731c8c4273a3",
+      "name": "Comment + AI"
+    },
+    {
+      "parameters": {
+        "content": "## 💬 Ad Comment Manager: Lumi Skin\nEvery 15 minutes: reads new comments on Meta ads, lets AI sort them (question, hesitant, negative, positive, confused, spam), saves them and emails the team one alert with every comment that needs a reply, a suggested answer and a link to reply in one click. Comments are processed one by one with a pause, to stay inside the free Groq limit.",
+        "height": 1008,
+        "width": 2432,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -352
+      ],
+      "id": "d44bfc73-4065-4081-b546-65b838f53cd9",
+      "name": "Sticky Note"
+    }
+  ],
+  "connections": {
+    "Every 15 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Fetch FAQ",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch FAQ": {
+      "main": [
+        [
+          {
+            "node": "Fetch Comments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Comments": {
+      "main": [
+        [
+          {
+            "node": "Split Comments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Comments": {
+      "main": [
+        [
+          {
+            "node": "If row does not exist",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq: Comment model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI: Classify Comment",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI: Classify Comment": {
+      "main": [
+        [
+          {
+            "node": "Comment + AI",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait 15s",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Output Format: Comment": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "AI: Classify Comment",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If row does not exist": {
+      "main": [
+        [
+          {
+            "node": "One By One",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq: Fallback Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI: Classify Comment",
+            "type": "ai_languageModel",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "One By One": {
+      "main": [
+        [
+          {
+            "node": "Build Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI: Classify Comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Comment": {
+      "main": [
+        [
+          {
+            "node": "Wait 15s",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 15s": {
+      "main": [
+        [
+          {
+            "node": "One By One",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Alert": {
+      "main": [
+        [
+          {
+            "node": "Email: Comment Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Comment + AI": {
+      "main": [
+        [
+          {
+            "node": "Save Comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "nodeGroups": [],
+  "tags": []
+}

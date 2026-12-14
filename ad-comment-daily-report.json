@@ -1,0 +1,294 @@
+{
+  "name": "Ad Comment Daily Report",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ],
+      "id": "1c2c025b-dd0f-4283-9cff-aaaeac95085e",
+      "name": "Every Morning 8:00"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "7525ae91-478c-41ac-b4f8-3ee659796761",
+              "name": "client_name",
+              "value": "Lumi Skin",
+              "type": "string"
+            },
+            {
+              "id": "036df841-e33d-475f-9aa0-401aeddfc273",
+              "name": "report_email",
+              "value": "you@example.com",
+              "type": "string"
+            },
+            {
+              "id": "3db3036e-50b9-4a90-a3b8-1ad9f76fe5ad",
+              "name": "lookback_hours",
+              "value": 72,
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        224,
+        0
+      ],
+      "id": "590c361b-dfdc-4035-8378-5719576b83b9",
+      "name": "Config"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_DATA_TABLE_ID",
+          "mode": "list",
+          "cachedResultName": "Ad Comments"
+        },
+        "returnAll": true
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        0
+      ],
+      "id": "e0d57015-4b22-4f8c-9cb1-71327ee20321",
+      "name": "Get Comments"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Comment breakdown per ad + warnings a media buyer would raise\nconst cfg = $('Config').first().json;\nconst all = $input.all().map((i) => i.json).filter((c) => c.category);\n\n// Look back N hours from the newest comment (demo data has fixed dates)\nconst newest = Math.max(...all.map((c) => Date.parse(c.created_time)));\nconst since = newest - cfg.lookback_hours * 3600 * 1000;\nconst rows = all.filter((c) => Date.parse(c.created_time) >= since);\n\nconst cats = ['question', 'hesitant', 'negative', 'positive', 'confused', 'spam', 'other'];\nconst pct = (n, t) => (t ? Math.round((n / t) * 100) : 0);\n\nconst ads = [...new Set(rows.map((c) => c.ad_name))].map((ad) => {\n  const list = rows.filter((c) => c.ad_name === ad);\n  const count = Object.fromEntries(cats.map((k) => [k, list.filter((c) => c.category === k).length]));\n  const real = list.length - count.spam; // spam doesn't count for the ad's reputation\n\n  const objections = {};\n  for (const c of list) {\n    const o = (c.objection || '').toLowerCase().trim();\n    if (o) objections[o] = (objections[o] || 0) + 1;\n  }\n  const top_objections = Object.entries(objections).sort((a, b) => b[1] - a[1]).slice(0, 3)\n    .map(([o, n]) => `${o} (${n})`);\n\n  const negative_pct = pct(count.negative, real);\n  const confused_pct = pct(count.confused, real);\n  const intent_pct = pct(count.question + count.hesitant, real);\n  const positive_pct = pct(count.positive, real);\n\n  const warnings = [];\n  if (negative_pct >= 25) warnings.push(`${negative_pct}% negative: the ad attracts sceptics or complaints`);\n  if (confused_pct >= 20) warnings.push(`${confused_pct}% confused: the message of the ad is unclear`);\n  if (intent_pct >= 40) warnings.push(`${intent_pct}% questions or hesitation: strong buying interest, answer fast`);\n  if (count.spam >= 2) warnings.push(`${count.spam} spam comments to hide`);\n\n  return {\n    ad,\n    total: list.length,\n    count,\n    positive_pct, negative_pct, confused_pct, intent_pct,\n    top_objections,\n    warnings,\n    examples: list.filter((c) => c.category !== 'spam').slice(0, 4).map((c) => `[${c.category}] ${c.message}`),\n    spam_links: list.filter((c) => c.category === 'spam').map((c) => c.permalink),\n  };\n}).sort((a, b) => b.total - a.total);\n\nreturn [{\n  json: {\n    client: cfg.client_name,\n    period: `${new Date(since).toISOString().slice(0, 10)} to ${new Date(newest).toISOString().slice(0, 10)}`,\n    total_comments: rows.length,\n    totals: Object.fromEntries(cats.map((k) => [k, rows.filter((c) => c.category === k).length])),\n    ads,\n  },\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ],
+      "id": "07bfb1a3-3fde-4606-9691-6939412bc4c2",
+      "name": "Per Ad Breakdown"
+    },
+    {
+      "parameters": {
+        "jsonSchemaExample": "{\"headline\":\"The bundle ad brings buyers, the before/after ad brings complaints.\",\"summary\":\"Most comments are buying questions. One ad needs a new creative.\",\"ads\":[{\"ad\":\"Holiday Glow Bundle | 25% Off\",\"verdict\":\"scale\",\"insight\":\"Most comments ask about shipping and price.\",\"action\":\"Pin a comment with shipping times and the sale end date.\"}],\"new_ad_angles\":[\"Show a sensitive-skin customer in the first 3 seconds\"]}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        1024,
+        208
+      ],
+      "id": "8723ee0a-2fe2-438f-a9a9-3584a6e69cf8",
+      "name": "Output Format: Insights"
+    },
+    {
+      "parameters": {
+        "model": "openai/gpt-oss-120b",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        784,
+        208
+      ],
+      "id": "4acc119d-d08e-47a7-a723-08a2225d7c13",
+      "name": "Groq: Insights Model",
+      "credentials": {
+        "groqApi": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build the daily comment report email\nconst d = $('Per Ad Breakdown').first().json;\nconst ai = $input.first().json.output;\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst colors = { scale: '#1a7f37', keep: '#0969da', fix: '#cf222e', clarify: '#9a6700' };\nconst aiFor = (ad) => (ai.ads || []).find((a) => a.ad === ad) || {};\n\nconst cell = 'padding:7px 9px;border-bottom:1px solid #e5e7eb;';\nconst rows = d.ads.map((a) => {\n  const x = aiFor(a.ad);\n  return `<tr>\n    <td style=\"${cell}\"><b>${esc(a.ad)}</b></td>\n    <td style=\"${cell}text-align:right\">${a.total}</td>\n    <td style=\"${cell}text-align:right;color:#1a7f37\">${a.positive_pct}%</td>\n    <td style=\"${cell}text-align:right;color:#0969da\">${a.intent_pct}%</td>\n    <td style=\"${cell}text-align:right;color:#cf222e\">${a.negative_pct}%</td>\n    <td style=\"${cell}text-align:right;color:#9a6700\">${a.confused_pct}%</td>\n    <td style=\"${cell}\"><span style=\"color:${colors[x.verdict] || '#57606a'};font-weight:bold;font-size:12px;text-transform:uppercase\">${esc(x.verdict)}</span></td>\n  </tr>`;\n}).join('');\n\nconst cards = d.ads.map((a) => {\n  const x = aiFor(a.ad);\n  const c = colors[x.verdict] || '#57606a';\n  return `<div style=\"margin:0 0 14px;padding:10px 12px;border-left:4px solid ${c};background:#f9fafb\">\n    <b>${esc(a.ad)}</b> <span style=\"color:${c};font-size:12px;text-transform:uppercase\">${esc(x.verdict)}</span><br>\n    ${esc(x.insight)}<br>\n    ${a.top_objections.length ? `<span style=\"color:#6b7280;font-size:13px\">Top objections: ${esc(a.top_objections.join(', '))}</span><br>` : ''}\n    <b>Action:</b> ${esc(x.action)}\n  </div>`;\n}).join('');\n\nconst angles = (ai.new_ad_angles || []).map((s) => `<li>${esc(s)}</li>`).join('');\nconst spam = d.ads.flatMap((a) => a.spam_links).map((l) => `<li><a href=\"${l}\">Open and hide →</a></li>`).join('');\nconst t = d.totals;\n\nconst html = `<div style=\"font-family:Arial,sans-serif;max-width:720px;color:#111827\">\n  <h2 style=\"margin:0 0 4px\">${esc(d.client)}: ad comments report</h2>\n  <p style=\"margin:0 0 16px;color:#6b7280\">${esc(d.period)} · ${d.total_comments} comments</p>\n  <p style=\"font-size:16px;margin:0 0 8px\"><b>${esc(ai.headline)}</b></p>\n  <p style=\"margin:0 0 16px\">${esc(ai.summary)}</p>\n  <p style=\"margin:0 0 16px;font-size:14px\">🛒 ${t.question} questions · 🤔 ${t.hesitant} hesitant · 😠 ${t.negative} negative · 😊 ${t.positive} positive · ❓ ${t.confused} confused · 🚫 ${t.spam} spam</p>\n  <table style=\"border-collapse:collapse;width:100%;font-size:14px\">\n    <tr style=\"background:#f3f4f6;text-align:left\">\n      <th style=\"${cell}\">Ad</th><th style=\"${cell}text-align:right\">Comments</th><th style=\"${cell}text-align:right\">Positive</th>\n      <th style=\"${cell}text-align:right\">Buying interest</th><th style=\"${cell}text-align:right\">Negative</th><th style=\"${cell}text-align:right\">Confused</th><th style=\"${cell}\">Verdict</th>\n    </tr>${rows}\n  </table>\n  <h3 style=\"margin:22px 0 10px\">Per ad</h3>\n  ${cards}\n  ${angles ? `<h3 style=\"margin:22px 0 8px\">New ad angles from real comments</h3><ul>${angles}</ul>` : ''}\n  ${spam ? `<h3 style=\"margin:22px 0 8px\">Spam to hide</h3><ul>${spam}</ul>` : ''}\n  <p style=\"color:#9ca3af;font-size:12px;margin-top:24px\">Automated report · comments classified by AI. Check before changing ads.</p>\n</div>`;\n\nreturn [{ json: { subject: `${d.client} ad comments: ${t.question + t.hesitant} buying questions, ${t.negative} complaints`, html } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1248,
+        0
+      ],
+      "id": "d16411c9-72b5-489a-b75e-2b0887f1fce1",
+      "name": "Build Report"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are a senior Meta ads media buyer reviewing the comments under {{ $json.client }}'s Facebook and Instagram ads ({{ $json.period }}).\n\nData per ad (comment categories, percentages, top objections, warnings and examples):\n{{ JSON.stringify($json) }}\n\nRules:\n- Use only numbers that are in the data.\n- Comments show what the ad makes people think. Say what they suggest about the creative.\n- Give each ad a verdict: \"scale\" (people want to buy), \"keep\" (healthy), \"clarify\" (people don't understand it) or \"fix\" (it attracts complaints or sceptics).\n- Turn the most common questions and objections into 2-3 new ad angles.\n\nReply only with JSON: headline (one sentence), summary (2 sentences), ads (one entry per ad: ad, verdict, insight (one sentence), action (one concrete action)), new_ad_angles (a list of 2-3 short ideas).\n\n- Use only facts from the data. Never invent shipping times, prices or guarantees.",
+        "hasOutputParser": true,
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        896,
+        0
+      ],
+      "id": "0afa2328-2787-432d-b9f3-81f6940ccfb0",
+      "name": "AI: Comment Insights"
+    },
+    {
+      "parameters": {
+        "fromEmail": "you@example.com",
+        "toEmail": "={{ $('Config').first().json.report_email }}",
+        "subject": "={{ $json.subject }}",
+        "html": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1472,
+        0
+      ],
+      "id": "18dfbf0a-d84e-462e-bf53-6e214684a779",
+      "name": "Email: Daily Report",
+      "credentials": {
+        "smtp": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL",
+          "name": "SMTP account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## 📊 Ad Comment Daily Report: Lumi Skin\nEvery morning: reads all comments from the Ad Comments table, calculates per ad how many are positive, buying questions, negative or confused, flags problems, and lets AI give each ad a verdict (scale, keep, clarify, fix) plus new ad angles from real customer words.",
+        "height": 544,
+        "width": 1776
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -128
+      ],
+      "id": "064d2189-5bc1-4db7-a94a-520d18f83b1f",
+      "name": "Sticky Note"
+    }
+  ],
+  "connections": {
+    "Every Morning 8:00": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Get Comments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Comments": {
+      "main": [
+        [
+          {
+            "node": "Per Ad Breakdown",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Per Ad Breakdown": {
+      "main": [
+        [
+          {
+            "node": "AI: Comment Insights",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Output Format: Insights": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "AI: Comment Insights",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq: Insights Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI: Comment Insights",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Report": {
+      "main": [
+        [
+          {
+            "node": "Email: Daily Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI: Comment Insights": {
+      "main": [
+        [
+          {
+            "node": "Build Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "nodeGroups": [],
+  "tags": []
+}
